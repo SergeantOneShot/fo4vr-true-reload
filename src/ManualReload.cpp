@@ -326,15 +326,37 @@ namespace
                     looksLikeObject(fp) ? "present" : "MISSING", looksLikeObject(player->Get3D()) ? "present" : "MISSING");
                 int shown = 0;
                 RE::NiAVObject* tops[2]{ fp, player->Get3D() };
-                for (auto* top : tops) {
+                for (int i = 0; i < 2; ++i) {
+                    auto* top = tops[i];
+                    const char* label = i == 0 ? "first-person" : "third-person";
+                    unsigned visited = 0, named = 0, sparse = 0, maxDepth = 0;
+                    note("NODEWALK: %s root '%s' valid=%d", label, nodeName(top).c_str(), looksLikeObject(top) ? 1 : 0);
                     forEachNode(top, [&](RE::NiAVObject* object, int depth) {
+                        ++visited;
+                        maxDepth = (std::max)(maxDepth, static_cast<unsigned>(depth));
                         const auto name = nodeName(object);
+                        if (!name.empty()) ++named;
                         if (shown < 40 && name.rfind("Weapon", 0) == 0) {
                             ++shown;
                             note("  %s (depth %d, culled %d)", name.c_str(), depth, (object->flags.flags & 1ull) ? 1 : 0);
                         }
+                        if (auto* node = object->IsNode(); node && readable(node, sizeof(RE::NiNode))) {
+                            const auto& children = node->GetRuntimeData().children;
+                            if (readable(&children, sizeof(children)) && children.capacity() > children.size()) {
+                                if (++sparse <= 8) {
+                                    note("NODEWALK: %s '%s' depth=%d size=%u capacity=%u", label, name.c_str(), depth,
+                                        static_cast<unsigned>(children.size()), static_cast<unsigned>(children.capacity()));
+                                }
+                            }
+                        }
+                        // Include some early names even when none begins with Weapon.
+                        if (visited <= 32 && !name.empty()) {
+                            note("NODEWALK: %s node '%s' depth=%d", label, name.c_str(), depth);
+                        }
                         return depth < 40;
                     });
+                    note("NODEWALK: %s visited=%u named=%u spare-capacity-arrays=%u maxDepth=%u",
+                        label, visited, named, sparse, maxDepth);
                 }
             }
             if (st.managed) {
@@ -1330,6 +1352,7 @@ namespace
         animhook::setBlocking(false);
         g_state = State{};
         logNote("ManualReloadF ready (build " MANUALRELOAD_BUILD ")");
+        logNote("NODEWALK: sparse child slot patch 1 active");
     }
 }
 

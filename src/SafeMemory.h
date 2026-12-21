@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <string>
 
+#include "SparseSlots.h"
+
 namespace mrf
 {
     // bumped once a frame: readable regions found during a frame are trusted until the next one
@@ -18,6 +20,7 @@ namespace mrf
     // readable, aligned, and its vtable is in the game's .rdata
     bool looksLikeObject(const void* object) noexcept;
     std::string nodeName(const RE::NiAVObject* object) noexcept;
+    void reportSparseChild() noexcept;
 
     template <class F>
     void forEachNode(RE::NiAVObject* object, F&& visit, int depth = 0) noexcept
@@ -29,17 +32,17 @@ namespace mrf
             return;
         }
         auto* node = object->IsNode();
-        if (!node) {
+        if (!node || !readable(node, sizeof(RE::NiNode))) {
             return;
         }
-        auto& children = node->GetRuntimeData().children;
-        const auto count = children.size();
-        if (count > 256) {
+        const auto& children = node->GetRuntimeData().children;
+        if (!readable(&children, sizeof(children))) {
             return;
         }
-        for (std::uint16_t index = 0; index < count; ++index) {
-            forEachNode(children[index].get(), visit, depth + 1);
-        }
+        const bool recovered = visitOccupiedChildSlots(children, readable, [&](RE::NiAVObject* child) {
+            forEachNode(child, visit, depth + 1);
+        });
+        if (recovered) reportSparseChild();
     }
 
     RE::NiAVObject* findNamed(RE::NiAVObject* root, const char* name) noexcept;

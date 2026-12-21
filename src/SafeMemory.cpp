@@ -1,4 +1,5 @@
 #include "SafeMemory.h"
+#include "Log.h"
 
 #include <algorithm>
 #include <array>
@@ -9,6 +10,14 @@ namespace mrf
     // Readable committed regions seen this frame: walking the gun's node tree asked Windows (VirtualQuery) thousands
     // of times a frame, which took 10-20 ms (the hitches). A region found readable is trusted until the next frame.
     std::atomic<std::uint32_t> g_memoryEpoch{ 1 };
+
+    void reportSparseChild() noexcept
+    {
+        static std::atomic_flag told = ATOMIC_FLAG_INIT;
+        if (!told.test_and_set(std::memory_order_relaxed)) {
+            note("NODEWALK: recovered a live child beyond the original size() search bound");
+        }
+    }
 
     struct ReadableRegion
     {
