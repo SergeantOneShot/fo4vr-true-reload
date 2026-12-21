@@ -26,6 +26,7 @@
 #include "Palm.h"
 #include "Paths.h"
 #include "Rail.h"
+#include "RackGripRecovery.h"
 #include "Recorder.h"
 #include "RockLink.h"
 #include "SafeMemory.h"
@@ -556,6 +557,11 @@ namespace mrf
             st.racking = false;
             return;
         }
+        static bool patchTold = false;
+        if (!patchTold) {
+            patchTold = true;
+            logNote("RACKPATCH2: locked-slide grip recovery active");
+        }
         const auto& spare = g_hands[freeIndex()];
         const auto& firing = g_hands[g_settings.gunHand];
         const float scale = gunScale(root);
@@ -567,10 +573,35 @@ namespace mrf
         }
         // the controller, not the drawn hand: ROCK moves the drawn hand onto whatever it holds
         const auto handLocal = relative(root->world, pointTransform(spare.wand.translate)).translate;
-        const bool handBusy = st.place == kRailHand || st.place == kHand || (griphook::owned() && st.armReason != kArmSlide) ||
-                              (g_settings.core2 && (st.handRef != 0 || st.handToken != 0));
-        const bool rockTook = g_rock.onBolt && !st.rockWasOnBolt && spare.valid && spare.grip && !handBusy && st.place != kRailAuto &&
-                              Clock::now() - st.seatedAt > std::chrono::milliseconds(700);
+        const auto now = Clock::now();
+        const bool lockedReload = st.slideLocked && !st.chamber && st.place == kSeated && st.rounds > 0;
+        const auto gripDecision = decideRackGrip({
+            .lockedReload = lockedReload,
+            .tracked = spare.valid,
+            .grip = spare.grip,
+            .racking = st.racking,
+            .rockOnBolt = g_rock.onBolt,
+            .rockWasOnBolt = st.rockWasOnBolt,
+            .rockOnMagazine = g_rock.onMagazine,
+            .magInHand = st.place == kRailHand || st.place == kHand,
+            .realMagPending = g_settings.core2 && (st.handRef != 0 || st.handToken != 0),
+            .railAuto = st.place == kRailAuto,
+            .hiddenGrip = griphook::owned(),
+            .armedSlide = st.armReason == kArmSlide,
+            .seatDelayPassed = now - st.seatedAt > std::chrono::milliseconds(700),
+        });
+        const bool handBusy = gripDecision.handBusy;
+        const bool rockTook = gripDecision.rockTook;
+        if (gripDecision.clearStaleHook) {
+            // ROCK already has our slide, and there is no outstanding magazine.
+            // A stale magazine grip lease must not block this locked-slide grab.
+            st.armReason = kArmSlide;
+            griphook::setOwned(false);
+            note("RACKPATCH2: cleared stale grip ownership for ROCK's held slide");
+        }
+        if (gripDecision.recoverHeldBolt) {
+            note("RACKPATCH2: accepted an already-held slide after magazine seating");
+        }
         st.rockWasOnBolt = g_rock.onBolt;
         const float lockAt = g_settings.rackTravel * std::clamp(g_settings.slideLockAt, 0.0f, 1.0f);
         if (g_settings.core2) {
@@ -627,10 +658,19 @@ namespace mrf
                     st.handInBolt = handLocal + RE::NiPoint3{ 0.0f, s0 * travel, 0.0f };
                 }
             };
+            bool resetLockedAnchor = false;
             if (!st.racking && mayTouch && spare.grip && ((!spare.previousGrip && onSlide) || rockTook)) {
                 st.racking = true;
                 st.pushing = false;
                 anchor();
+                if (lockedReload) {
+                    // Do not reuse a gesture target/velocity or the previous
+                    // hand motion when beginning a grab on a locked slide.
+                    st.rackWantKnown = false;
+                    st.rackVel = 0.0f;
+                    resetLockedAnchor = true;
+                    note("RACKPATCH2: new locked-slide grab at %.3f (ROCK %d)", s0, rockTook ? 1 : 0);
+                }
                 buzz(freeIndex(), 500);
                 detail("CORE2: the slide is taken (palm in its box), %.2f of its way", s0);
             }
@@ -643,16 +683,22 @@ namespace mrf
                 detail("CORE2: the open palm is on the slide, %.2f of its way", s0);
             }
             st.pushing = push;
-            if ((st.racking || st.pushing) && st.prevHandKnown) {
+            // The current frame establishes the new anchor. The next frame
+            // supplies the first actual motion from that anchor.
+            float tracedDelta = 0.0f;
+            float tracedTangent = 0.0f;
+            if ((st.racking || st.pushing) && st.prevHandKnown && !resetLockedAnchor) {
                 const float e = 0.03f;
                 const float a = std::clamp(s0 - e, 0.0f, 1.0f);
                 const float b = std::clamp(s0 + e, 0.0f, 1.0f);
                 const auto tangent = (wayPoint(b) - wayPoint(a)) * (1.0f / std::max(b - a, 0.001f));
                 const float tt = dot(tangent, tangent);
+                tracedTangent = tt;
                 if (tt > 1e-4f) {
                     const auto moved = handLocal - st.prevHandLocal;
                     float ds = dot(moved, tangent) / tt;
                     ds = std::clamp(ds, -0.4f, 0.4f);
+                    tracedDelta = ds;
                     if (st.pushing) {
                         ds *= std::clamp(g_settings.pushFactor, 0.0f, 1.0f);   // an open palm slips on it
                         if (dot(moved, moved) > 36.0f) {
@@ -689,6 +735,15 @@ namespace mrf
                 } else if (!st.boltAction) {
                     st.rackPull = approach(st.rackPull, 0.0f, 25.0f * travel * dt);
                 }
+            }
+            // Bounded diagnostics for the reported failure, not a per-frame
+            // dump. These distinguish a denied grab from a stationary drive.
+            static Clock::time_point traceAt{};
+            if (lockedReload && spare.grip && now - traceAt > std::chrono::milliseconds(250)) {
+                traceAt = now;
+                note("RACKPATCH2: locked reload tracked=%d grip=%d previous=%d onSlide=%d rockBolt=%d rockMag=%d rockGun=%d busy=%d delay=%d hidden=%d racking=%d handRef=%08X token=%d pull=%.3f want=%.3f delta=%.4f tangent2=%.3f route=%d path=%d",
+                    spare.valid, spare.grip, spare.previousGrip, onSlide, g_rock.onBolt, g_rock.onMagazine, g_rock.onGun, handBusy, justSeated,
+                    griphook::owned(), st.racking, st.handRef, st.handToken, st.rackPull, st.rackWant, tracedDelta, tracedTangent, route, path);
             }
             if (st.slideLocked && st.rackPull >= travel * 0.95f) {
                 st.slideLocked = false;   // pulled off the slide stop: let go and it runs home
