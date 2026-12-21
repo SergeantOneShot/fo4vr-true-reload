@@ -854,6 +854,7 @@ namespace
                     }
                 } else if (upright && side <= sideMax && top <= mouth + ahead && top >= mouth - below) {
                     // the mouth of the well takes the top of the magazine: from here it moves only along the well
+                    cancelDrawnMagazineSpawn("drawn magazine caught by well");
                     st.place = kRailHand;
                     st.railHandSince = Clock::now();
                     st.offRail0 = -1.0f;
@@ -1353,6 +1354,7 @@ namespace
         g_state = State{};
         logNote("ManualReloadF ready (build " MANUALRELOAD_BUILD ")");
         logNote("NODEWALK: sparse child slot patch 1 active");
+        logNote("MAGPATCH3: pending magazine cleanup active");
     }
 }
 

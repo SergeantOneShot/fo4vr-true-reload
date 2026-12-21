@@ -1,4 +1,5 @@
 #include "Objects.h"
+#include "PendingMagazine.h"
 
 #include <algorithm>
 #include <array>
@@ -531,6 +532,23 @@ namespace mrf
         return token;
     }
 
+    // Once the drawn magazine is caught by the well, its pending real
+    // counterpart would be a duplicate. Clear this request immediately;
+    // a script that has already polled it may still reply (handled below).
+    void cancelDrawnMagazineSpawn(const char* why) noexcept
+    {
+        auto& st = g_state;
+        const auto token = takeDrawnMagazineToken(st.handToken, st.handSpare, st.handTokenDropped);
+        if (!token) {
+            return;
+        }
+        {
+            std::scoped_lock guard(g_shared.lock);
+            retireMagazineToken(token, kSpawn, g_pending, g_shared.fresh, g_shared.commands);
+        }
+        note("MAGPATCH3: retired pending hand magazine token %d (%s)", token, why);
+    }
+
     void setFresh(std::int32_t token, const RE::NiTransform& node) noexcept
     {
         const auto pose = poseForScript(compose(node, g_state.looseInNode));
@@ -759,6 +777,15 @@ namespace mrf
                     }
                 }
                 g_casings.push_back(casing);
+                continue;
+            }
+            // Positive tokens belong to real magazine requests. An answer
+            // to a retired request must not be registered as a second magazine.
+            if (obsoleteMagazineReply(mag.token, g_pending.contains(mag.token))) {
+                if (!g_loose.contains(mag.ref)) {
+                    deleteMagazine(mag.ref);  // script deletes only this mod's own objects
+                    note("MAGPATCH3: discarded obsolete magazine reply token %d ref %08X", mag.token, mag.ref);
+                }
                 continue;
             }
             if (g_state.weapon) {

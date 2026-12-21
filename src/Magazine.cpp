@@ -139,6 +139,9 @@ namespace mrf
     void seat(const Gun& gun) noexcept
     {
         auto& st = g_state;
+        // Defensive cleanup in case the drawn magazine reached the seat
+        // through another path without retiring its physical spawn request.
+        cancelDrawnMagazineSpawn("magazine seated");
         st.place = kSeated;
         st.s = 0.0f;
         st.blendSeconds = 0.0f;

@@ -147,6 +147,8 @@ namespace mrf
     // A real magazine where the gun's magazine node would stand at `node`.
     std::int32_t spawnLoose(const RE::NiTransform& node, std::uint32_t rounds, const char* why) noexcept;
 
+    void cancelDrawnMagazineSpawn(const char* why) noexcept;
+
     void setFresh(std::int32_t token, const RE::NiTransform& node) noexcept;
 
     void deleteMagazine(std::uint32_t ref) noexcept;
