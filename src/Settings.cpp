@@ -79,6 +79,8 @@ namespace mrf
             { "fWellSide", 2, &s.wellSide }, { "fCaptureAhead", 2, &s.captureAhead }, { "fSeatAt", 2, &s.seatAt },
             { "fSeatRelease", 2, &s.seatRelease }, { "fMagGrabRadius", 2, &s.magGrabRadius }, { "fGrabUp", 2, &s.grabUp },
             { "fHoldUp", 2, &s.holdUp }, { "bHoldAsInGun", 0, &s.holdAsInGun }, { "fHoldSide", 2, &s.holdSide }, { "fHoldForward", 2, &s.holdForward },
+            { "bBeltGripCustom", 0, &s.beltGripCustom }, { "bBeltGripAllMagazines", 0, &s.beltGripAllMagazines }, { "bBeltGripUseGunPose", 0, &s.beltGripUseGunPose },
+            { "fBeltGripHeight", 2, &s.beltGripHeight }, { "fBeltGripSide", 2, &s.beltGripSide }, { "fBeltGripForward", 2, &s.beltGripForward }, { "fBeltGripTurn", 2, &s.beltGripTurn },
             { "fHoldRotX", 2, &s.holdRotX }, { "fHoldRotY", 2, &s.holdRotY }, { "fHoldRotZ", 2, &s.holdRotZ },
             { "iHoldFlip", 1, &s.holdFlip }, { "fFingerCurl", 2, &s.fingerCurl }, { "fFreezeSeconds", 2, &s.freezeSeconds },
             { "fSlideGrabRadius", 2, &s.slideGrabRadius }, { "fSlideGrabAt", 2, &s.slideGrabAt }, { "fSlideGrabHigh", 2, &s.slideGrabHigh }, { "fRackTravel", 2, &s.rackTravel }, { "fSlideLockAt", 2, &s.slideLockAt },
@@ -134,6 +136,8 @@ namespace mrf
             s.blockReload ? 1 : 0, s.hideGrip ? 1 : 0, s.gunHand, s.holdSeconds, s.beltLow, s.beltHigh, s.beltRadius, s.magTilt, s.railLength);
         note("Settings: bTriggerGrab=%d bTeslaHandle=%d bHarpoonFrame=%d bLeverAction=%d bWesternRevolver=%d bSlideJolt=%d",
             s.triggerGrab ? 1 : 0, s.teslaHandle ? 1 : 0, s.harpoonFrame ? 1 : 0, s.leverAction ? 1 : 0, s.westernRevolver ? 1 : 0, s.slideJolt ? 1 : 0);
+        note("GRIPQOL4: custom=%d all=%d gunPose=%d height=%.2f side=%.2f forward=%.2f turn=%.1f",
+             s.beltGripCustom, s.beltGripAllMagazines, s.beltGripUseGunPose, s.beltGripHeight, s.beltGripSide, s.beltGripForward, s.beltGripTurn);
     }
 
     // The ini changed on disk (a value tuned while the game runs): read it again. Checked every two seconds.

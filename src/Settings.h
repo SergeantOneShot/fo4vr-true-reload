@@ -58,6 +58,14 @@ namespace mrf
         float holdRotZ{ 0.0f };
         int   holdFlip{ 0 };            // 1 = the magazine from the belt is upside down in the hand: turn it
         bool  holdAsInGun{ true };      // a magazine from the belt comes turned as it goes into the gun held now (no turn of the hand at the well)
+        // QOL patch 4: only alter a magazine retrieved from the belt, and only when enabled.
+        bool  beltGripCustom{ false };
+        bool  beltGripAllMagazines{ false };  // off: only standard/large 10mm magazines
+        bool  beltGripUseGunPose{ false };   // on: use the current gun's orientation instead of the saved grip's orientation
+        float beltGripHeight{ 2.0f };
+        float beltGripSide{ 0.0f };
+        float beltGripForward{ 0.0f };
+        float beltGripTurn{ 180.0f };
         float fingerCurl{ 0.35f };      // fingers around a magazine: 0 = fist, 1 = open
         float freezeSeconds{ 1.6f };
         float slideGrabRadius{ 8.0f };

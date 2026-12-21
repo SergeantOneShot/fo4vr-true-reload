@@ -1,4 +1,5 @@
 #include "Magazine.h"
+#include "BeltGripPose.h"
 
 #include <algorithm>
 #include <array>
@@ -283,18 +284,38 @@ namespace mrf
     RE::NiTransform beltPose(const RE::NiAVObject* root, const Hand& hand, float scale) noexcept
     {
         const auto& st = g_state;
-        if (st.holdInWandKnown) {
-            auto pose = compose(hand.wand, st.holdInWand);
-            pose.scale = scale;
+        // Keep the original choice of pose without changing any saved zones.
+        auto pose = [&]() noexcept {
+            if (st.holdInWandKnown) {
+                auto saved = compose(hand.wand, st.holdInWand);
+                saved.scale = scale;
+                return saved;
+            }
+            if (!g_settings.holdAsInGun || !looksLikeObject(root) || !st.railKnown) {
+                return holdPose(hand, scale);
+            }
+            auto aligned = railPose(root, 0.0f);
+            aligned.scale = scale;
+            const auto grip = compose(root->world, pointTransform(st.holdPointKnown ? st.holdPointInGun : defaultHoldPoint())).translate;
+            aligned.translate += hand.palm - grip;
+            return aligned;
+        }();
+        if (!hand.valid || !beltGripEligible(g_settings.beltGripCustom, g_settings.beltGripAllMagazines, st.kind, st.cellFed, st.railKnown)) {
             return pose;
         }
-        if (!g_settings.holdAsInGun || !looksLikeObject(root) || !st.railKnown) {
-            return holdPose(hand, scale);
+        auto adjusted = pose;
+        if (g_settings.beltGripUseGunPose && looksLikeObject(root)) {
+            adjusted.rotate = railPose(root, 0.0f).rotate;
         }
-        auto pose = railPose(root, 0.0f);
-        pose.scale = scale;
-        const auto grip = compose(root->world, pointTransform(st.holdPointKnown ? st.holdPointInGun : defaultHoldPoint())).translate;
-        pose.translate += hand.palm - grip;
+        const BeltGripTuning tuning{ g_settings.beltGripHeight, g_settings.beltGripSide,
+                                    g_settings.beltGripForward, g_settings.beltGripTurn };
+        RE::NiPoint3 contact{};
+        if (anchorBeltGrip(adjusted, hand.palm, st.sideInNode, st.bottomAt, st.topAt, tuning, &contact)) {
+            note("GRIPQOL4: belt pickup kind=%d contact=(%.2f %.2f %.2f) bottom=%.2f turn=%.1f shift=%.2f",
+                 st.kind, contact.x, contact.y, contact.z, st.bottomAt, tuning.turn, distance(adjusted.translate, pose.translate));
+            return adjusted;
+        }
+        note("GRIPQOL4: invalid belt pose or tuning; original pose used");
         return pose;
     }
 
