@@ -45,6 +45,7 @@
 #include "Log.h"
 #include "NiMath.h"
 #include "RockLink.h"
+#include "ReloadPress.h"
 #include "SafeMemory.h"
 #include "Settings.h"
 
@@ -76,6 +77,14 @@ namespace
     using manualreload::runtime::logWarning;
     using namespace mrf;
 
+    ReloadPress g_reloadPress{};
+
+    void resetReloadInput() noexcept
+    {
+        g_reloadPress.reset();
+        rocklink::clearReloadInput();
+    }
+
     // bTriggerGrab: whether a trigger press of the free hand now would be the reload's (at the belt, at the magazine or the
     // slide, or with something of the reload already in the hand); elsewhere the trigger stays the trigger
     void updateTriggerZone(RE::PlayerCharacter* player) noexcept
@@ -106,6 +115,7 @@ namespace
     {
         auto* player = RE::PlayerCharacter::GetSingleton();
         if (!player || !player->Get3D()) {
+            resetReloadInput();
             return;
         }
         takeScriptNews();
@@ -164,6 +174,7 @@ namespace
         const auto gun = equippedGun(player);
         animhook::install(player);
         if (gun.weapon != st.weapon) {
+            resetReloadInput();
             g_palmFromController = false;   // ROCK held the last gun's handle
             releaseHand();
             griphook::setArmed(false);
@@ -228,6 +239,7 @@ namespace
         }
 
         if (zoneEditor(player, gun, now, dt)) {
+            resetReloadInput();
             return;
         }
 
@@ -249,6 +261,7 @@ namespace
             }
             releaseHand();
             griphook::setArmed(false);
+            resetReloadInput();
             recordReload(player, gun, now);
             return;
         }
@@ -308,13 +321,39 @@ namespace
         }
         if (!st.managed && st.crankKnown && g_settings.breech && gun.weapon && gun.data) {
             if (auto* crankRoot = weaponRoot(player); looksLikeObject(crankRoot)) {
+                resetReloadInput();
                 updateCrank(player, gun, crankRoot, now);
                 return;
             }
         }
         auto* root = st.managed ? weaponRoot(player) : nullptr;
+        // Patch 5 is intentionally limited to the primary right-hand Accept
+        // mapping used by ROCK on Quest. Custom/left-hand bindings retain the old path.
+        const bool contextualButton = g_settings.rockContextReload && g_settings.rockParts &&
+            g_settings.blockReload && g_settings.gunHand == 0 && g_settings.reloadButton == 7 &&
+            rocklink::reloadInputSupported();
+        ReloadPress::Event reloadEvent{};
+        if (contextualButton && st.managed && gun.weapon && looksLikeObject(root) &&
+            !st.breech.handleOpens && !menuOpen() && g_hands[g_settings.gunHand].valid) {
+            const auto input = rocklink::reloadInput(gun.weapon->GetFormID(), g_settings.gunHand);
+            const auto oldRoute = g_reloadPress.route;
+            const double seconds = std::chrono::duration<double>(now.time_since_epoch()).count();
+            const bool canHold = st.breech.mech == 0;
+            const double threshold = canHold ? std::clamp(static_cast<double>(g_settings.holdSeconds), 0.05, 3.0) : 0.6;
+            reloadEvent = g_reloadPress.step(input.available, input.down, input.gameplay, seconds, threshold, canHold);
+            if (g_reloadPress.route != oldRoute && (g_reloadPress.route == ReloadRoute::Gameplay ||
+                                                   g_reloadPress.route == ReloadRoute::Reload)) {
+                note("INPUTPATCH5: A press -> %s", g_reloadPress.route == ReloadRoute::Gameplay ? "gameplay (yield)" : "reload");
+            }
+            if (reloadEvent.tap || reloadEvent.hold) {
+                note("INPUTPATCH5: A %s", reloadEvent.hold ? "hold (partial)" : "tap");
+            }
+        } else {
+            resetReloadInput();
+        }
+
         if (st.managed && st.breech.mech != 0 && looksLikeObject(root)) {
-            updateBreech(player, gun, root, now, dt);
+            updateBreech(player, gun, root, now, dt, contextualButton, reloadEvent.tap);
             return;
         }
         if (!st.managed || !looksLikeObject(root)) {
@@ -548,21 +587,27 @@ namespace
         }
         st.lastAmmo = ammo;
 
-        // the reload button: a tap reaches the game (ROCK sends it on release) and shows as gunState; a hold is read here
+        // Patch 5: a physical tap or hold admitted by ROCK is the only reload
+        // command in contextual mode. Native reload events still freeze the
+        // animation, but cannot eject a magazine (including after a hold).
         const bool triggerHeld = (firing.buttons & buttonMask(g_settings.triggerButton)) != 0;
         const bool buttonNow = (firing.buttons & buttonMask(g_settings.reloadButton)) != 0;
         const bool buttonBefore = (firing.previousButtons & buttonMask(g_settings.reloadButton)) != 0;
-        if (buttonNow != buttonBefore) {
-            st.buttonEdge = now;
+        if (!contextualButton) {
+            if (buttonNow != buttonBefore) {
+                st.buttonEdge = now;
+            }
+            if (buttonNow && !buttonBefore) {
+                st.buttonSince = now;
+                st.buttonUsed = false;
+            }
         }
-        if (buttonNow && !buttonBefore) {
-            st.buttonSince = now;
-            st.buttonUsed = false;
-        }
-        st.buttonDown = buttonNow;
+        st.buttonDown = contextualButton ? reloadEvent.down : buttonNow;
         const bool ready = st.railKnown && looksLikeObject(magazine);
-        if (st.buttonDown && !st.buttonUsed && g_settings.blockReload &&
-            std::chrono::duration<float>(now - st.buttonSince).count() >= g_settings.holdSeconds) {
+        const bool hold = contextualButton ? reloadEvent.hold :
+            (st.buttonDown && !st.buttonUsed &&
+             std::chrono::duration<float>(now - st.buttonSince).count() >= g_settings.holdSeconds);
+        if (hold && g_settings.blockReload) {
             st.buttonUsed = true;
             if (st.place == kSeated && ready && !triggerHeld && !st.racking && !menuOpen()) {
                 startEject(gun, true, now);
@@ -580,7 +625,13 @@ namespace
         }
         if (pressed && g_settings.blockReload) {
             st.freezeUntil = now + std::chrono::milliseconds(static_cast<int>(g_settings.freezeSeconds * 1000.0f));
-            const bool byButton = now - st.buttonEdge < std::chrono::milliseconds(700);
+            if (contextualButton && g_settings.stopEmptyReload && ammo == 0) {
+                st.stopReloadUntil = now + std::chrono::milliseconds(1500);
+            }
+        }
+        const bool tap = contextualButton ? (reloadEvent.tap && !triggerHeld && !st.racking && !menuOpen()) : pressed;
+        if (tap && g_settings.blockReload) {
+            const bool byButton = contextualButton || now - st.buttonEdge < std::chrono::milliseconds(700);
             const bool justEmptied = ammo == 0 && now - st.lastShot < std::chrono::milliseconds(2500);
             if (!byButton && (triggerHeld || justEmptied)) {
                 // the game reloads by itself when the trigger is pulled on an empty gun: a dry click, not a reload
@@ -715,8 +766,11 @@ namespace
                 break;   // half in the well: it stays where it was left
             }
             if (st.autoHold) {
-                st.s = approach(st.s, std::min(g_settings.extendDistance, st.length - 0.5f), g_settings.slideSpeed * dt);
-                if (!st.buttonDown) {
+                const float extension = std::min(g_settings.extendDistance, st.length - 0.5f);
+                st.s = approach(st.s, extension, g_settings.slideSpeed * dt);
+                // In contextual mode, commit the partial extraction once the
+                // hold threshold is crossed, even if A is let go immediately.
+                if (!st.buttonDown && (!contextualButton || st.s >= extension - 0.01f)) {
                     // the button is let go: it stays sticking out for the free hand (a tap of the button drops it)
                     st.autoHold = false;
                     st.resting = true;
@@ -1290,6 +1344,9 @@ namespace
         griphook::setOwned(false);
         animhook::setBlocking(false);
         g_state.racking = false;
+        // Let the short ROCK lease expire without another provider call after
+        // a fault; require a fresh release before the next button action.
+        g_reloadPress.reset();
     }
 
     void FRIK_CALL onFrikFrame(std::uint32_t, void*) noexcept
@@ -1352,9 +1409,11 @@ namespace
         forgetLastSession();
         animhook::setBlocking(false);
         g_state = State{};
+        g_reloadPress.reset();  // game-ready can be delivered off the frame thread
         logNote("ManualReloadF ready (build " MANUALRELOAD_BUILD ")");
         logNote("NODEWALK: sparse child slot patch 1 active");
         logNote("MAGPATCH3: pending magazine cleanup active");
+        logNote("INPUTPATCH5: contextual A button patch active");
     }
 }
 

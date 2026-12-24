@@ -67,6 +67,16 @@ namespace rocklink
     // Safe to call again after a refusal; `enabled` false = never ask ROCK.
     bool connect(LogFn log, bool enabled) noexcept;
     bool connected() noexcept;
+    // Patch 5: use ROCK's public Input 2.0 table; no native activation is synthesized.
+    struct ReloadInput
+    {
+        bool available{};
+        bool down{};
+        bool gameplay{};
+    };
+    bool reloadInputSupported() noexcept;
+    ReloadInput reloadInput(std::uint32_t weaponFormId, int hand) noexcept;
+    void clearReloadInput() noexcept;
     Result frame(const Frame& frame) noexcept;
     // false: whatever a frame asks, the free hand may take nothing of the gun (bTriggerGrab while the real grip is pressed)
     void setTakeAllowed(bool allowed) noexcept;

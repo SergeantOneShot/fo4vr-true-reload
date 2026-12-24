@@ -41,5 +41,6 @@ namespace mrf
     // The lever-action rifle (bLeverAction): after a shot the gun hand goes down and back up to work the lever.
     void updateLeverAction(RE::PlayerCharacter* player, const Gun& gun, RE::NiAVObject* root, Clock::time_point now) noexcept;
 
-    void updateBreech(RE::PlayerCharacter* player, const Gun& gun, RE::NiAVObject* root, Clock::time_point now, float dt) noexcept;
+    void updateBreech(RE::PlayerCharacter* player, const Gun& gun, RE::NiAVObject* root, Clock::time_point now, float dt,
+                      bool contextualButton, bool contextualTap) noexcept;
 }

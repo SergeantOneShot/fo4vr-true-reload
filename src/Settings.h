@@ -17,6 +17,7 @@ namespace mrf
         int   gripButton{ 2 };          // OpenVR button ids
         int   triggerButton{ 33 };
         int   reloadButton{ 7 };        // A / X
+        bool  rockContextReload{ true }; // Patch 5: negotiate right-hand Accept with ROCK (0 restores legacy input)
         bool  haptics{ true };
         bool  triggerGrab{ false };        // 1 = the free hand's trigger takes the magazine (belt, gun), the slide and the lever; the grip is ROCK's alone
         bool  teslaHandle{ false };        // 1 = the Tesla rifle (Automatron): the handle turned by hand lets the cell out, turned back closes it

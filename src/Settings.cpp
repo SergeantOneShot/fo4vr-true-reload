@@ -70,7 +70,7 @@ namespace mrf
         const Entry entries[]{
             { "bBlockReload", 0, &s.blockReload }, { "iReloadGunState", 1, &s.reloadGunState }, { "iIdleGunState", 1, &s.idleGunState },
             { "iDumpDepth", 1, &s.dumpDepth }, { "iGunHand", 1, &s.gunHand }, { "iGripButton", 1, &s.gripButton },
-            { "iTriggerButton", 1, &s.triggerButton }, { "iReloadButton", 1, &s.reloadButton }, { "bHaptics", 0, &s.haptics },
+            { "iTriggerButton", 1, &s.triggerButton }, { "iReloadButton", 1, &s.reloadButton }, { "bRockContextReload", 0, &s.rockContextReload }, { "bHaptics", 0, &s.haptics },
             { "bMessages", 0, &s.messages }, { "bHideGrip", 0, &s.hideGrip }, { "bRegripAfterSeat", 0, &s.regripAfterSeat },
             { "bBlockTwoHand", 0, &s.blockTwoHand }, { "bSpareFromBelt", 0, &s.spareFromBelt }, { "fGunRadius", 2, &s.gunRadius },
             { "fHoldSeconds", 2, &s.holdSeconds }, { "fBeltLow", 2, &s.beltLow }, { "fBeltHigh", 2, &s.beltHigh },
@@ -136,6 +136,7 @@ namespace mrf
             s.blockReload ? 1 : 0, s.hideGrip ? 1 : 0, s.gunHand, s.holdSeconds, s.beltLow, s.beltHigh, s.beltRadius, s.magTilt, s.railLength);
         note("Settings: bTriggerGrab=%d bTeslaHandle=%d bHarpoonFrame=%d bLeverAction=%d bWesternRevolver=%d bSlideJolt=%d",
             s.triggerGrab ? 1 : 0, s.teslaHandle ? 1 : 0, s.harpoonFrame ? 1 : 0, s.leverAction ? 1 : 0, s.westernRevolver ? 1 : 0, s.slideJolt ? 1 : 0);
+        note("INPUTPATCH5: bRockContextReload=%d iReloadButton=%d", s.rockContextReload ? 1 : 0, s.reloadButton);
         note("GRIPQOL4: custom=%d all=%d gunPose=%d height=%.2f side=%.2f forward=%.2f turn=%.1f",
              s.beltGripCustom, s.beltGripAllMagazines, s.beltGripUseGunPose, s.beltGripHeight, s.beltGripSide, s.beltGripForward, s.beltGripTurn);
     }

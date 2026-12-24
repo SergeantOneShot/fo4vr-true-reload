@@ -8,6 +8,7 @@
 #include "ROCK/Collision.h"
 #include "ROCK/Grab.h"
 #include "ROCK/Hands.h"
+#include "ROCK/Input.h"
 #include "ROCK/Weapon.h"
 #include "ROCK/WeaponParts.h"
 
@@ -39,6 +40,12 @@ namespace rocklink
         const api::grab::Api* g_grab{ nullptr };
         const api::collision::Api* g_collision{ nullptr };
         const api::hands::Api* g_handsApi{ nullptr };
+        const api::input::Api* g_inputApi{ nullptr };
+        bool g_reloadLease{ false };
+        int g_reloadStatus{ -1 };
+        int g_reloadContext{ -1 };
+        int g_reloadRaw{ -1 };
+        int g_reloadPublished{ -1 };
         std::uint64_t g_grabCommand{ 0 };
 
         std::uint64_t g_key{ 0 };
@@ -492,6 +499,8 @@ namespace rocklink
         const auto grabStatus = g_grab ? api::Status::Ok : g_client.acquire(3, g_grab);
         const auto collisionStatus = g_collision ? api::Status::Ok : g_client.acquire(3, g_collision);
         const auto handsStatus = g_handsApi ? api::Status::Ok : g_client.acquire(1, g_handsApi);
+        const auto inputStatus = g_inputApi ? api::Status::Ok : g_client.acquire(3, g_inputApi);
+        say("INPUTPATCH5: ROCK Input 2.0 interface %u (0 = ok)", static_cast<unsigned>(inputStatus));
         if (handsStatus != api::Status::Ok) {
             say("ROCK: the hands interface was not given (%u): saved magazine holds are not passed to ROCK", static_cast<unsigned>(handsStatus));
         }
@@ -510,6 +519,91 @@ namespace rocklink
     }
 
     bool connected() noexcept { return g_weapon && g_parts; }
+
+    bool reloadInputSupported() noexcept
+    {
+        return g_inputApi && g_weapon && g_inputApi->setReloadGesture && g_inputApi->clearReloadGesture &&
+               g_inputApi->getRawWandButtonState && g_inputApi->getNativeInputContext && g_inputApi->getSample &&
+               g_inputApi->getReloadGesture && g_weapon->getWeaponState && g_weapon->getInteractionKey;
+    }
+
+    void clearReloadInput() noexcept
+    {
+        if (g_reloadLease && g_inputApi) {
+            const auto status = g_inputApi->clearReloadGesture(g_client.owner());
+            say("INPUTPATCH5: reload lease cleared (%u)", static_cast<unsigned>(status));
+        }
+        g_reloadLease = false;
+        g_reloadStatus = -1;
+        g_reloadContext = -1;
+        g_reloadRaw = -1;
+        g_reloadPublished = -1;
+    }
+
+    ReloadInput reloadInput(std::uint32_t weaponFormId, int hand) noexcept
+    {
+        if (!reloadInputSupported() || !weaponFormId) return {};
+        const auto owner = g_client.owner();
+        const auto which = handOf(hand);
+        api::weapon::WeaponState weapon{};
+        api::input::ReloadGestureRequest request{};
+        request.weaponSlot = kSlot;
+        request.weaponFormId = weaponFormId;
+        request.hand = which;
+        request.leaseFrames = 3;
+        request.flags = static_cast<std::uint32_t>(api::input::ReloadGestureFlag::GameplayPriority);
+        auto status = g_weapon->getWeaponState(owner, kSlot, &weapon);
+        if (status == api::Status::Ok && (weapon.weaponFormId != weaponFormId || weapon.firingHand != which)) {
+            status = api::Status::TargetUnavailable;
+        }
+        if (status == api::Status::Ok) status = g_weapon->getInteractionKey(owner, kSlot, &request.weaponGenerationKey);
+        if (status == api::Status::Ok && !request.weaponGenerationKey) status = api::Status::TargetUnavailable;
+        if (status == api::Status::Ok) status = g_inputApi->getSample(owner, &request.sample);
+        if (status == api::Status::Ok) status = g_inputApi->setReloadGesture(owner, &request);
+        if (status != api::Status::Ok && g_reloadLease) clearReloadInput();
+        if (g_reloadStatus != static_cast<int>(status)) {
+            g_reloadStatus = static_cast<int>(status);
+            say("INPUTPATCH5: GameplayPriority lease status=%u (0 = ok)", static_cast<unsigned>(status));
+        }
+        if (status != api::Status::Ok) return {};
+        g_reloadLease = true;
+
+        api::input::ReloadGestureState lease{};
+        const auto leaseStatus = g_inputApi->getReloadGesture(owner, &lease);
+        const bool published = leaseStatus == api::Status::Ok && lease.active && lease.owner == owner &&
+            lease.hand == which && lease.weaponSlot == kSlot;
+        if (g_reloadPublished != static_cast<int>(published)) {
+            g_reloadPublished = static_cast<int>(published);
+            say("INPUTPATCH5: lease published=%d status=%u active=%u", published ? 1 : 0,
+                static_cast<unsigned>(leaseStatus), lease.active);
+        }
+        if (!published) return {};
+        std::uint32_t context{};
+        api::input::RawWandButtonState button{};
+        const auto contextStatus = g_inputApi->getNativeInputContext(owner, &context);
+        const auto rawStatus = g_inputApi->getRawWandButtonState(owner, which, 7, &button);
+        const auto has = [&](api::input::NativeInputContextFlag flag) {
+            return (context & static_cast<std::uint32_t>(flag)) != 0;
+        };
+        const bool available = contextStatus == api::Status::Ok && rawStatus == api::Status::Ok &&
+            has(api::input::NativeInputContextFlag::Available) && !has(api::input::NativeInputContextFlag::MenuActive) &&
+            button.available && button.sampleAgeMilliseconds <= 250;
+        const bool target = has(api::input::NativeInputContextFlag::PrimaryActivationTarget);
+        const int state = available ? (target ? 2 : 1) : 0;
+        if (g_reloadContext != state) {
+            g_reloadContext = state;
+            say("INPUTPATCH5: input context=%u available=%d target=%d rawStatus=%u reason=%u",
+                context, available ? 1 : 0, target ? 1 : 0, static_cast<unsigned>(rawStatus),
+                static_cast<unsigned>(button.availabilityReason));
+        }
+        const int raw = available ? (button.held ? 1 : 0) : -1;
+        if (g_reloadRaw != raw && (raw == 1 || g_reloadRaw == 1)) {
+            say("INPUTPATCH5: raw A=%d target=%d ROCK held=%u scopeHeld=%u tapSequence=%llu",
+                raw, target ? 1 : 0, lease.held, lease.scopeHeld, static_cast<unsigned long long>(lease.tapSequence));
+        }
+        g_reloadRaw = raw;
+        return {available, button.held != 0, target};
+    }
 
     namespace
     {

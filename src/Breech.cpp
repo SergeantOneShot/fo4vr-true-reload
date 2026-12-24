@@ -343,7 +343,8 @@ namespace mrf
     // come from the belt in the free hand (a full clip for a revolver, one shell at a time for a break action)
     // and go in at the breech. The free hand on the gun, or a jerk of the gun, closes it.
 
-    void updateBreech(RE::PlayerCharacter* player, const Gun& gun, RE::NiAVObject* root, Clock::time_point now, float dt) noexcept
+    void updateBreech(RE::PlayerCharacter* player, const Gun& gun, RE::NiAVObject* root, Clock::time_point now, float dt,
+                      bool contextualButton, bool contextualTap) noexcept
     {
         auto& st = g_state;
         auto& b = st.breech;
@@ -569,8 +570,9 @@ namespace mrf
         if (buttonNow && !buttonBefore) {
             st.buttonSince = now;
         }
-        if (!buttonNow && buttonBefore && now - st.buttonSince < std::chrono::milliseconds(600) && now - b.toggled > std::chrono::milliseconds(400) &&
-            !menuOpen() && !b.handleOpens) {
+        const bool tap = contextualButton ? contextualTap :
+            (!buttonNow && buttonBefore && now - st.buttonSince < std::chrono::milliseconds(600));
+        if (tap && now - b.toggled > std::chrono::milliseconds(400) && !menuOpen() && !b.handleOpens) {
             if (b.open) {
                 close("the button");
             } else {
